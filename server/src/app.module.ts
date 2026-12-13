@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module';
 import { DictionaryModule } from './dictionary/dictionary.module';
 import { LlmModule } from './llm/llm.module';
 import { TranslationModule } from './translation/translation.module';
+import { TopicsModule } from './topics/topics.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { TranslationModule } from './translation/translation.module';
     DictionaryModule,
     LlmModule,
     TranslationModule,
+    TopicsModule,
   ],
 })
 export class AppModule {}
