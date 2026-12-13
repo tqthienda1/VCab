@@ -1,0 +1,108 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-weight-normal: 500;
+}
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased min-h-screen selection:bg-sky-500 selection:text-white transition-colors duration-150;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-weight: 500;
+  }
+
+  .dark body {
+    @apply bg-zinc-950 text-zinc-100 selection:bg-sky-600;
+    font-weight: 500;
+  }
+
+  code, pre {
+    font-family: inherit;
+    font-weight: 500;
+  }
+}
+
+/* Custom crisp scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #27272a;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
+}
+
+/* Active Recall scratch-card blur effect */
+.blur-veil {
+  filter: blur(5px);
+  user-select: none;
+  transition: filter 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+}
+.blur-veil:hover, .blur-veil.revealed {
+  filter: blur(0);
+}
+
+/* Glassmorphism utilities (Optimized for 60fps GPU compositing) */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 8px 28px 0 rgba(148, 163, 184, 0.1);
+}
+.dark .glass-panel {
+  background: rgba(24, 24, 27, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 28px 0 rgba(0, 0, 0, 0.35);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(226, 232, 240, 0.8);
+}
+.dark .glass-card {
+  background: rgba(24, 24, 27, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Prevent CSS transition-all from conflicting with GSAP transform/opacity animations */
+.srs-stage-panel,
+.srs-stagger-item,
+.srs-question-box,
+.srs-word-info-reveal,
+.srs-custom-question-card,
+.srs-custom-limit-box,
+.vocab-table-row,
+.vocab-topic-filter-pill,
+.topic-hub-header,
+.topic-hub-form,
+.topic-card-item,
+.detail-modal-panel,
+.detail-meaning-item,
+.detail-example-item,
+.detail-wizard-step,
+.add-word-panel,
+.add-word-fields-container,
+.add-word-ai-loading,
+.confirm-panel {
+  transition-property: color, background-color, border-color, box-shadow !important;
+  will-change: transform, opacity;
+}
+
