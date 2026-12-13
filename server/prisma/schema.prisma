@@ -1,0 +1,120 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// User Profile mapped to Supabase auth.users
+model Profile {
+  id          String   @id @default(uuid())
+  email       String   @unique
+  displayName String?  @map("display_name")
+  avatarUrl   String?  @map("avatar_url")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  topics      Topic[]
+  words       Word[]
+  srsSessions SrsSession[]
+
+  @@map("profiles")
+}
+
+model Topic {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  name        String
+  description String?
+  color       String?  @default("#3B82F6")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  user        Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  words       Word[]   @relation("MainTopicWords")
+
+  @@map("topics")
+}
+
+model Word {
+  id           String        @id @default(uuid())
+  userId       String        @map("user_id")
+  mainTopicId  String?       @map("main_topic_id")
+  word         String
+  phonetic     String?       // IPA phonetic transcription (e.g. /ˈkəm.pjuː.tər/)
+  audioUrl     String?       @map("audio_url") // Pronunciation audio MP3 URL
+  partOfSpeech String?       @map("part_of_speech") // noun, verb, adj, etc.
+  meaningVi    String        @map("meaning_vi") // Vietnamese meaning
+  meaningEn    String?       @map("meaning_en") // English definition
+  example      String?       // Primary contextual example sentence
+  exampleVi    String?       @map("example_vi") // Vietnamese translation of the example sentence
+  tags         String[]      @default([]) // Sub-topics / tags
+
+  // List of word senses (including primary and secondary meanings)
+  meanings     Json?         @default("[]")
+
+  // Synonyms and antonyms (each item contains { word: string, meaningVi: string })
+  synonyms     Json?         @default("[]")
+  antonyms     Json?         @default("[]")
+
+  // Spaced Repetition (SRS)
+  srsStage     Int           @default(0) @map("srs_stage")
+  nextReviewAt DateTime?     @map("next_review_at")
+  lastReviewed DateTime?     @map("last_reviewed_at")
+
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  user         Profile       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mainTopic    Topic?        @relation("MainTopicWords", fields: [mainTopicId], references: [id], onDelete: SetNull)
+  examples     WordExample[] // Contextual examples generated per sub-topic/tag
+
+  @@index([userId, word])
+  @@map("words")
+}
+
+// Stores example sentences generated for sub-topics / tags
+model WordExample {
+  id         String   @id @default(uuid())
+  wordId     String   @map("word_id")
+  topicOrTag String   @map("topic_or_tag")
+  example    String
+  exampleVi  String?  @map("example_vi")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  word       Word     @relation(fields: [wordId], references: [id], onDelete: Cascade)
+
+  @@map("word_examples")
+}
+
+// Dictionary table seeded from wordfreq for autocomplete & fuzzy search
+model DictionaryWord {
+  id        Int      @id @default(autoincrement())
+  word      String   @unique
+  frequency Float
+  rank      Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([word])
+  @@index([rank])
+  @@map("dictionary_words")
+}
+
+// Stores Spaced Repetition (SRS) review session history
+model SrsSession {
+  id                   String   @id @default(uuid())
+  userId               String   @map("user_id")
+  topicLabel           String   @default("Tất cả chủ đề") @map("topic_label")
+  totalWords           Int      @default(0) @map("total_words")
+  firstTryCorrectCount Int      @default(0) @map("first_try_correct_count")
+  totalAttempts        Int      @default(0) @map("total_attempts")
+  items                Json     @default("[]")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  user                 Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("srs_sessions")
+}
