@@ -99,3 +99,74 @@ export interface PaginatedWordsResponse {
   limit: number;
   totalPages: number;
 }
+
+export type SrsQuestionType =
+  | 'en_to_vi'
+  | 'vi_to_en'
+  | 'context_to_word'
+  | 'audio_to_word'
+  | 'syn_ant'
+  | 'word_to_usage';
+
+export interface SrsStageDistributionItem {
+  stage: number;
+  intervalDays: number;
+  count: number;
+}
+
+export interface SrsTopicStat {
+  topicId: string;
+  topicName: string;
+  description?: string;
+  totalCount: number;
+  dueCount: number;
+  newCount: number;
+}
+
+export interface SrsSessionHistoryWordItem {
+  wordId: string;
+  word: string;
+  phonetic?: string;
+  audioUrl?: string;
+  meaningVi: string;
+  previousStage: number;
+  newStage: number;
+  isCorrectFirstTry: boolean;
+}
+
+export interface SrsSessionRecord {
+  id: string;
+  topicLabel: string;
+  totalWords: number;
+  firstTryCorrectCount: number;
+  totalAttempts: number;
+  items: SrsSessionHistoryWordItem[];
+  createdAt: string;
+}
+
+export interface SrsOverviewResponse {
+  totalWords: number;
+  totalDueCount: number;
+  totalNewCount: number;
+  stageDistribution: SrsStageDistributionItem[];
+  topicStats: SrsTopicStat[];
+  totalMatchingWords: number;
+  sessionWords: Word[];
+  sessions?: SrsSessionRecord[];
+}
+
+export interface SrsReviewSubmitResponse {
+  word: Word;
+  previousStage: number;
+  newStage: number;
+  intervalDays: number;
+  previousIntervalDays: number;
+  nextReviewAt: string;
+}
+
+export interface SrsEvaluationResponse {
+  isCorrect: boolean;
+  feedbackVi: string;
+  correctedSentence?: string;
+  score?: number;
+}
