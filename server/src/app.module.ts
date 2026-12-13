@@ -4,6 +4,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { DictionaryModule } from './dictionary/dictionary.module';
 import { LlmModule } from './llm/llm.module';
+import { TranslationModule } from './translation/translation.module';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { LlmModule } from './llm/llm.module';
     AuthModule,
     DictionaryModule,
     LlmModule,
+    TranslationModule,
   ],
 })
 export class AppModule {}
