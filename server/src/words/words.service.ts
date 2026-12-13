@@ -1,13 +1,18 @@
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { DictionaryService } from '../dictionary/dictionary.service';
 import { WiktionaryService } from '../dictionary/wiktionary.service';
 import {
   CreateWordDto,
+  EvaluateSrsAnswerDto,
   GenerateExampleDto,
+  SaveSrsSessionDto,
   UpdateWordDto,
 } from './dto/create-word.dto';
+
+export const SRS_INTERVAL_DAYS = [0, 1, 3, 7, 14, 30, 60] as const;
 
 export type FieldSource = 'wiktionary' | 'groq';
 
@@ -30,12 +35,39 @@ export interface WordRelationItem {
 
 @Injectable()
 export class WordsService {
+  private srsSessionsTableReady = false;
+
   constructor(
     private prisma: PrismaService,
     private llmService: LlmService,
     private dictService: DictionaryService,
     private wiktionaryService: WiktionaryService,
   ) {}
+
+  private async ensureSrsSessionsTable() {
+    if (this.srsSessionsTableReady) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS "srs_sessions" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "user_id" TEXT NOT NULL,
+          "topic_label" TEXT NOT NULL DEFAULT 'Tất cả chủ đề',
+          "total_words" INTEGER NOT NULL DEFAULT 0,
+          "first_try_correct_count" INTEGER NOT NULL DEFAULT 0,
+          "total_attempts" INTEGER NOT NULL DEFAULT 0,
+          "items" JSONB NOT NULL DEFAULT '[]'::jsonb,
+          "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS "srs_sessions_user_id_created_at_idx"
+        ON "srs_sessions"("user_id", "created_at" DESC);
+      `);
+      this.srsSessionsTableReady = true;
+    } catch (err) {
+      console.error('Failed to ensure srs_sessions table:', err);
+    }
+  }
 
   /**
    * Three-tier autocomplete search: Exact -> Prefix -> Fuzzy (wordfreq dataset)
@@ -595,5 +627,323 @@ export class WordsService {
         wordId,
       },
     });
+  }
+
+  /**
+   * Retrieve Spaced Repetition (SRS) overview stats across 7 stages (0, 1, 3, 7, 14, 30, 60 days)
+   * and the list of words scheduled for review filtered by topic / study mode
+   */
+  async getSrsOverview(
+    userId: string,
+    query?: {
+      topicIds?: string;
+      mode?: 'srs' | 'cram';
+      limit?: number;
+    },
+  ) {
+    const now = new Date();
+    const [topics, allWords] = await Promise.all([
+      this.prisma.topic.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.word.findMany({
+        where: { userId },
+        include: {
+          mainTopic: true,
+          examples: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const isWordDue = (w: any) => {
+      if (!w.nextReviewAt) return true;
+      return new Date(w.nextReviewAt) <= now;
+    };
+
+    const isWordNew = (w: any) => {
+      return (w.srsStage ?? 0) === 0 && !w.lastReviewed;
+    };
+
+    // Distribution across 7 SRS stages (0 -> 6)
+    const stageCounts = [0, 0, 0, 0, 0, 0, 0];
+    let totalDueCount = 0;
+    let totalNewCount = 0;
+
+    for (const w of allWords) {
+      const st = Math.max(0, Math.min(6, w.srsStage ?? 0));
+      stageCounts[st]++;
+      if (isWordDue(w)) totalDueCount++;
+      if (isWordNew(w)) totalNewCount++;
+    }
+
+    const stageDistribution = SRS_INTERVAL_DAYS.map((intervalDays, stage) => ({
+      stage,
+      intervalDays,
+      count: stageCounts[stage],
+    }));
+
+    // Per-topic statistics (includes words matching mainTopicId or having a tag equal to the topic name)
+    const topicStats = topics.map((t) => {
+      const topicNameLower = t.name.trim().toLowerCase();
+      const wordsInTopic = allWords.filter((w) => {
+        if (w.mainTopicId === t.id) return true;
+        if (Array.isArray(w.tags)) {
+          return w.tags.some(
+            (tag) => tag.trim().replace(/^#+/, '').trim().toLowerCase() === topicNameLower,
+          );
+        }
+        return false;
+      });
+
+      const dueCount = wordsInTopic.filter(isWordDue).length;
+      const newCount = wordsInTopic.filter(isWordNew).length;
+
+      return {
+        topicId: t.id,
+        topicName: t.name,
+        description: t.description || '',
+        totalCount: wordsInTopic.length,
+        dueCount,
+        newCount,
+      };
+    });
+
+    // Check words without an assigned main topic
+    const uncategorizedWords = allWords.filter((w) => !w.mainTopicId);
+    if (uncategorizedWords.length > 0) {
+      topicStats.push({
+        topicId: 'uncategorized',
+        topicName: 'Chưa phân loại',
+        description: 'Các từ vựng chưa gắn vào chủ đề chính cụ thể',
+        totalCount: uncategorizedWords.length,
+        dueCount: uncategorizedWords.filter(isWordDue).length,
+        newCount: uncategorizedWords.filter(isWordNew).length,
+      });
+    }
+
+    // Filter words by selected topicIds list
+    const rawTopicIds = query?.topicIds
+      ? query.topicIds
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const selectedTopicNamesLower = new Set<string>();
+    for (const tid of rawTopicIds) {
+      const found = topics.find((t) => t.id === tid);
+      if (found) {
+        selectedTopicNamesLower.add(found.name.trim().toLowerCase());
+      }
+    }
+
+    let candidateWords = allWords;
+    if (rawTopicIds.length > 0 && !rawTopicIds.includes('all')) {
+      candidateWords = allWords.filter((w) => {
+        if (w.mainTopicId && rawTopicIds.includes(w.mainTopicId)) return true;
+        if (!w.mainTopicId && rawTopicIds.includes('uncategorized')) return true;
+        if (Array.isArray(w.tags) && selectedTopicNamesLower.size > 0) {
+          return w.tags.some((tag) =>
+            selectedTopicNamesLower.has(tag.trim().replace(/^#+/, '').trim().toLowerCase()),
+          );
+        }
+        return false;
+      });
+    }
+
+    const mode = query?.mode === 'cram' ? 'cram' : 'srs';
+    if (mode === 'srs') {
+      candidateWords = candidateWords.filter(isWordDue);
+    }
+
+    // Smart sorting: prioritize most overdue words -> new words -> lower SRS stage first
+    candidateWords.sort((a, b) => {
+      const aDue = a.nextReviewAt ? new Date(a.nextReviewAt).getTime() : 0;
+      const bDue = b.nextReviewAt ? new Date(b.nextReviewAt).getTime() : 0;
+      if (aDue !== bDue) return aDue - bDue;
+      return (a.srsStage ?? 0) - (b.srsStage ?? 0);
+    });
+
+    const totalMatchingWords = candidateWords.length;
+    const limit = query?.limit && query.limit > 0 ? Number(query.limit) : 0;
+    const sessionWords = limit > 0 ? candidateWords.slice(0, limit) : candidateWords;
+
+    const sessions = await this.getSrsSessions(userId);
+
+    return {
+      totalWords: allWords.length,
+      totalDueCount,
+      totalNewCount,
+      stageDistribution,
+      topicStats,
+      totalMatchingWords,
+      sessionWords,
+      sessions,
+    };
+  }
+
+  /**
+   * Retrieve user's Spaced Repetition session history
+   */
+  async getSrsSessions(userId: string) {
+    await this.ensureSrsSessionsTable();
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT
+          "id",
+          "topic_label" AS "topicLabel",
+          "total_words" AS "totalWords",
+          "first_try_correct_count" AS "firstTryCorrectCount",
+          "total_attempts" AS "totalAttempts",
+          "items",
+          "created_at" AS "createdAt"
+         FROM "srs_sessions"
+         WHERE "user_id" = $1
+         ORDER BY "created_at" DESC
+         LIMIT 50`,
+        userId,
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        topicLabel: r.topicLabel || 'Tất cả chủ đề',
+        totalWords: Number(r.totalWords || 0),
+        firstTryCorrectCount: Number(r.firstTryCorrectCount || 0),
+        totalAttempts: Number(r.totalAttempts || 0),
+        items: Array.isArray(r.items) ? r.items : [],
+        createdAt: r.createdAt,
+      }));
+    } catch (err) {
+      console.error('Failed to query srs_sessions:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Persist a completed Spaced Repetition review session to history
+   */
+  async saveSrsSession(dto: SaveSrsSessionDto, userId: string) {
+    await this.ensureSrsSessionsTable();
+    const id = randomUUID();
+    const now = new Date();
+    const itemsJson = JSON.stringify(Array.isArray(dto.items) ? dto.items : []);
+
+    await this.prisma.$executeRawUnsafe(
+      `INSERT INTO "srs_sessions" (
+        "id",
+        "user_id",
+        "topic_label",
+        "total_words",
+        "first_try_correct_count",
+        "total_attempts",
+        "items",
+        "created_at"
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+      id,
+      userId,
+      dto.topicLabel || 'Tất cả chủ đề',
+      dto.totalWords || 0,
+      dto.firstTryCorrectCount || 0,
+      dto.totalAttempts || 0,
+      itemsJson,
+      now,
+    );
+
+    return {
+      id,
+      topicLabel: dto.topicLabel || 'Tất cả chủ đề',
+      totalWords: dto.totalWords || 0,
+      firstTryCorrectCount: dto.firstTryCorrectCount || 0,
+      totalAttempts: dto.totalAttempts || 0,
+      items: Array.isArray(dto.items) ? dto.items : [],
+      createdAt: now.toISOString(),
+    };
+  }
+
+  /**
+   * Update Spaced Repetition progress after answering a review question
+   * Interval milestones (days): 0, 1, 3, 7, 14, 30, 60 (srsStage 0 -> 6)
+   */
+  async submitSrsReview(
+    id: string,
+    isCorrect: boolean,
+    userId: string,
+    baseStage?: number,
+  ) {
+    const word = await this.findOne(id, userId);
+    const previousStage = Math.max(
+      0,
+      Math.min(6, baseStage !== undefined ? baseStage : (word.srsStage ?? 0)),
+    );
+
+    let newStage: number;
+    if (isCorrect) {
+      newStage = Math.min(previousStage + 1, 6);
+    } else {
+      newStage = previousStage <= 2 ? 0 : previousStage - 2;
+    }
+
+    const intervalDays = SRS_INTERVAL_DAYS[newStage];
+    const now = new Date();
+    const nextReviewAt = new Date(now.getTime() + intervalDays * 24 * 60 * 60 * 1000);
+
+    const updatedWord = await this.prisma.word.update({
+      where: { id },
+      data: {
+        srsStage: newStage,
+        lastReviewed: now,
+        nextReviewAt,
+      },
+      include: {
+        mainTopic: true,
+        examples: true,
+      },
+    });
+
+    return {
+      word: updatedWord,
+      previousStage,
+      newStage,
+      intervalDays,
+      previousIntervalDays: SRS_INTERVAL_DAYS[previousStage],
+      nextReviewAt,
+    };
+  }
+
+  /**
+   * Evaluate free-form answers in an SRS session (Vietnamese meaning, Synonyms/Antonyms, Custom sentence)
+   */
+  async evaluateSrsAnswer(dto: EvaluateSrsAnswerDto, userId: string) {
+    const word = await this.findOne(dto.wordId, userId);
+    return this.llmService.evaluateSrsAnswer({
+      word: word.word,
+      partOfSpeech: word.partOfSpeech || 'noun',
+      meaningVi: word.meaningVi,
+      meaningEn: word.meaningEn || undefined,
+      meanings: Array.isArray(word.meanings) ? (word.meanings as any[]) : [],
+      synonyms: Array.isArray(word.synonyms) ? (word.synonyms as any[]) : [],
+      antonyms: Array.isArray(word.antonyms) ? (word.antonyms as any[]) : [],
+      questionType: dto.questionType,
+      userAnswer: dto.userAnswer,
+      secondaryAnswer: dto.secondaryAnswer,
+    });
+  }
+
+  /**
+   * Reset all user words back to day 0 (srsStage = 0, nextReviewAt = null, lastReviewed = null)
+   */
+  async resetAllSrsProgress(userId: string) {
+    const res = await this.prisma.word.updateMany({
+      where: { userId },
+      data: {
+        srsStage: 0,
+        nextReviewAt: null,
+        lastReviewed: null,
+      },
+    });
+    return {
+      resetCount: res.count,
+    };
   }
 }

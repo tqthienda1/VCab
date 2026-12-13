@@ -12,8 +12,11 @@ import {
 import { WordsService } from './words.service';
 import {
   CreateWordDto,
+  EvaluateSrsAnswerDto,
   GenerateExampleDto,
   LookupWordDto,
+  SaveSrsSessionDto,
+  SubmitSrsReviewDto,
   UpdateWordDto,
 } from './dto/create-word.dto';
 import { SupabaseAuthGuard } from '../auth/supabase-auth.guard';
@@ -32,6 +35,42 @@ export class WordsController {
   @Post('lookup')
   lookup(@Body() dto: LookupWordDto, @CurrentUser() user: AuthUser) {
     return this.wordsService.lookup(dto.word, user.id);
+  }
+
+  @Get('srs/overview')
+  getSrsOverview(
+    @CurrentUser() user: AuthUser,
+    @Query('topicIds') topicIds?: string,
+    @Query('mode') mode?: 'srs' | 'cram',
+    @Query('limit') limit?: string,
+  ) {
+    const limitNum = limit ? Math.max(0, parseInt(limit, 10) || 0) : 0;
+    return this.wordsService.getSrsOverview(user.id, {
+      topicIds,
+      mode,
+      limit: limitNum,
+    });
+  }
+
+  @Post('srs/evaluate')
+  evaluateSrsAnswer(
+    @Body() dto: EvaluateSrsAnswerDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.wordsService.evaluateSrsAnswer(dto, user.id);
+  }
+
+  @Post('srs/reset')
+  resetAllSrsProgress(@CurrentUser() user: AuthUser) {
+    return this.wordsService.resetAllSrsProgress(user.id);
+  }
+
+  @Post('srs/sessions')
+  saveSrsSession(
+    @Body() dto: SaveSrsSessionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.wordsService.saveSrsSession(dto, user.id);
   }
 
   @Get()
@@ -75,6 +114,20 @@ export class WordsController {
   @Delete(':id')
   remove(@Param('id') id: string, @CurrentUser() user: AuthUser) {
     return this.wordsService.remove(id, user.id);
+  }
+
+  @Post(':id/srs-review')
+  submitSrsReview(
+    @Param('id') id: string,
+    @Body() dto: SubmitSrsReviewDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.wordsService.submitSrsReview(
+      id,
+      dto.isCorrect,
+      user.id,
+      dto.baseStage,
+    );
   }
 
   @Post(':id/generate-example')

@@ -1,8 +1,12 @@
 import {
   IsArray,
+  IsBoolean,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
+  Min,
 } from 'class-validator';
 
 export class CreateWordDto {
@@ -135,4 +139,53 @@ export class UpdateWordDto {
   @IsArray()
   @IsOptional()
   antonyms?: any[];
+}
+
+export class SubmitSrsReviewDto {
+  @IsBoolean()
+  isCorrect: boolean;
+
+  @IsInt()
+  @Min(0)
+  @Max(6)
+  @IsOptional()
+  baseStage?: number;
+}
+
+export class EvaluateSrsAnswerDto {
+  @IsString()
+  @IsNotEmpty()
+  wordId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  questionType: 'en_to_vi' | 'syn_ant' | 'word_to_usage';
+
+  @IsString()
+  userAnswer: string;
+
+  @IsString()
+  @IsOptional()
+  secondaryAnswer?: string;
+}
+
+export class SaveSrsSessionDto {
+  @IsString()
+  @IsNotEmpty()
+  topicLabel: string;
+
+  @IsInt()
+  @Min(0)
+  totalWords: number;
+
+  @IsInt()
+  @Min(0)
+  firstTryCorrectCount: number;
+
+  @IsInt()
+  @Min(0)
+  totalAttempts: number;
+
+  @IsArray()
+  items: any[];
 }
