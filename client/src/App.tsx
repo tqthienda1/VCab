@@ -13,6 +13,7 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  Sparkles,
 } from 'lucide-react';
 import { Topic, Word, PaginatedWordsResponse } from './types';
 import { wordsApi, topicsApi } from './services/api';
@@ -21,6 +22,7 @@ import { useTheme } from './context/ThemeContext';
 import { VocabularyTable } from './components/words/VocabularyTable';
 import { AddWordModal } from './components/words/AddWordModal';
 import { TopicHubView } from './components/topics/TopicHubView';
+import { SpacedRepetitionView } from './components/srs/SpacedRepetitionView';
 
 gsap.registerPlugin(useGSAP);
 
@@ -28,8 +30,9 @@ export const App: React.FC = () => {
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
-  // Navigation state (Default to Vocabulary Table)
-  const [activeTab, setActiveTab] = useState<'words' | 'topics'>('words');
+  // Navigation state (Default to SRS Review at position 1)
+  const [activeTab, setActiveTab] = useState<'srs' | 'words' | 'topics'>('srs');
+  const [srsDueCount, setSrsDueCount] = useState<number>(0);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -57,7 +60,7 @@ export const App: React.FC = () => {
   const pageCacheRef = useRef<Map<string, PaginatedWordsResponse>>(new Map());
   const workspaceRef = useRef<HTMLDivElement | null>(null);
 
-  // GSAP Animation when switching tabs (words <-> topics) or when topic list updates
+  // GSAP Animation when switching tabs (srs <-> words <-> topics) or when topic list updates
   useGSAP(
     () => {
       const mm = gsap.matchMedia();
@@ -165,6 +168,15 @@ export const App: React.FC = () => {
   }, [currentPage, pageSize, selectedTopicId, searchQuery, fetchWords]);
 
   // Keyboard shortcuts: Ctrl/Cmd + K to focus search input & Ctrl/Cmd + N to open Add Word modal
+  const handleSrsWordUpdated = useCallback(() => {
+    clearCache();
+    fetchWords(currentPage, pageSize);
+  }, [clearCache, fetchWords, currentPage, pageSize]);
+
+  const handleNavigateToWords = useCallback(() => {
+    setActiveTab('words');
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
@@ -283,8 +295,40 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {/* Navigation Links (Order 1: Vocabulary Table -> 2: Topics) */}
+          {/* Navigation Links (Order 1: SRS Review -> 2: Vocabulary Table -> 3: Topics) */}
           <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('srs');
+                setIsMobileMenuOpen(false);
+              }}
+              title="Ôn tập Spaced Repetition"
+              className={`w-full flex items-center ${
+                isSidebarCollapsed ? 'justify-center p-2.5' : 'justify-between gap-2 px-3.5 py-2.5'
+              } rounded-2xl text-xs font-normal transition-all cursor-pointer ${
+                activeTab === 'srs'
+                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 shadow-xs backdrop-blur-md'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-zinc-800/40 border border-transparent'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Sparkles
+                  className={`${isSidebarCollapsed ? 'w-5 h-5' : 'w-4 h-4'} shrink-0 ${
+                    activeTab === 'srs'
+                      ? 'text-sky-600 dark:text-sky-400'
+                      : 'text-slate-400 dark:text-zinc-500'
+                  }`}
+                />
+                {!isSidebarCollapsed && <span className="truncate">Ôn tập SRS</span>}
+              </div>
+              {!isSidebarCollapsed && srsDueCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 shrink-0">
+                  {srsDueCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -403,7 +447,11 @@ export const App: React.FC = () => {
               <span className="font-bold text-sm text-slate-900 dark:text-white">VCab</span>
             </div>
             <h1 className="app-header-title text-base font-bold text-slate-900 dark:text-white hidden sm:block">
-              {activeTab === 'words' ? 'Bảng từ vựng' : 'Không gian Chủ đề'}
+              {activeTab === 'srs'
+                ? 'Spaced Repetition'
+                : activeTab === 'words'
+                ? 'Bảng từ vựng'
+                : 'Không gian Chủ đề'}
             </h1>
           </div>
 
@@ -434,12 +482,19 @@ export const App: React.FC = () => {
         {/* Tab Content Body */}
         <main
           className={`flex-1 min-h-0 w-full ${
-            activeTab === 'words'
+            activeTab === 'words' || activeTab === 'srs'
               ? 'px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col gap-3 overflow-hidden'
               : 'px-4 sm:px-6 lg:px-8 py-6 space-y-6 overflow-y-auto'
           }`}
         >
-          {activeTab === 'words' ? (
+          {activeTab === 'srs' ? (
+            <SpacedRepetitionView
+              topics={topics}
+              onWordUpdated={handleSrsWordUpdated}
+              onDueCountChange={setSrsDueCount}
+              onNavigateToWords={handleNavigateToWords}
+            />
+          ) : activeTab === 'words' ? (
             <>
               {/* Topic Filters Bar */}
               <div className="shrink-0 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">

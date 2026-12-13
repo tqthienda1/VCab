@@ -6,6 +6,12 @@ import {
   WordExample,
   AutocompleteHintItem,
   PaginatedWordsResponse,
+  SrsOverviewResponse,
+  SrsReviewSubmitResponse,
+  SrsEvaluationResponse,
+  SrsQuestionType,
+  SrsSessionRecord,
+  SrsSessionHistoryWordItem,
 } from '../types';
 
 export const api = axios.create({
@@ -72,6 +78,53 @@ export const wordsApi = {
 
   deleteExample: async (wordId: string, exampleId: string): Promise<void> => {
     await api.delete(`/words/${wordId}/examples/${exampleId}`);
+  },
+
+  getSrsOverview: async (params?: {
+    topicIds?: string;
+    mode?: 'srs' | 'cram';
+    limit?: number;
+  }): Promise<SrsOverviewResponse> => {
+    const res = await api.get<SrsOverviewResponse>('/words/srs/overview', { params });
+    return res.data;
+  },
+
+  evaluateSrsAnswer: async (payload: {
+    wordId: string;
+    questionType: SrsQuestionType;
+    userAnswer: string;
+    secondaryAnswer?: string;
+  }): Promise<SrsEvaluationResponse> => {
+    const res = await api.post<SrsEvaluationResponse>('/words/srs/evaluate', payload);
+    return res.data;
+  },
+
+  submitSrsReview: async (
+    wordId: string,
+    isCorrect: boolean,
+    baseStage?: number,
+  ): Promise<SrsReviewSubmitResponse> => {
+    const res = await api.post<SrsReviewSubmitResponse>(`/words/${wordId}/srs-review`, {
+      isCorrect,
+      baseStage,
+    });
+    return res.data;
+  },
+
+  resetSrsProgress: async (): Promise<{ resetCount: number }> => {
+    const res = await api.post<{ resetCount: number }>('/words/srs/reset');
+    return res.data;
+  },
+
+  saveSrsSession: async (payload: {
+    topicLabel: string;
+    totalWords: number;
+    firstTryCorrectCount: number;
+    totalAttempts: number;
+    items: SrsSessionHistoryWordItem[];
+  }): Promise<SrsSessionRecord> => {
+    const res = await api.post<SrsSessionRecord>('/words/srs/sessions', payload);
+    return res.data;
   },
 };
 
